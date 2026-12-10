@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cold Store WMS – Prototype</title>
+<style>
+:root{--navy:#0b3a5b;--teal:#0f8b8d;--bg:#f2f6f9;--card:#fff;--line:#d9e2ea;--txt:#17252f;--mute:#5d7080;--red:#c0392b;--amb:#d98a00;--grn:#238a4a;--frz:#3b7dd8;--chl:#2a9d8f}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 Segoe UI,system-ui,sans-serif;background:var(--bg);color:var(--txt)}
+header{background:var(--navy);color:#fff;padding:10px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header h1{font-size:18px;margin:0;font-weight:600}
+header .tag{font-size:11px;background:#ffffff26;padding:2px 8px;border-radius:10px}
+header button{margin-left:auto}
+nav{display:flex;gap:2px;background:#fff;border-bottom:1px solid var(--line);padding:0 12px;overflow-x:auto}
+nav button{border:0;background:none;padding:12px 14px;cursor:pointer;font:inherit;color:var(--mute);border-bottom:3px solid transparent;white-space:nowrap}
+nav button.on{color:var(--navy);border-color:var(--teal);font-weight:600}
+nav .n{background:var(--red);color:#fff;border-radius:9px;font-size:11px;padding:0 6px;margin-left:4px}
+main{padding:18px 20px;max-width:1300px;margin:auto}
+h2{font-size:16px;margin:0 0 10px;color:var(--navy)}
+h3{font-size:14px;margin:14px 0 6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:16px}
+.grid{display:grid;gap:14px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px}
+.kpi b{display:block;font-size:24px;color:var(--navy)}.kpi span{color:var(--mute);font-size:12px}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:12px;color:var(--mute);font-weight:600;background:#f7fafc;white-space:nowrap}
+.scroll{overflow-x:auto}
+input,select,button,textarea{font:inherit}
+input,select{padding:5px 7px;border:1px solid #b9c7d3;border-radius:5px;background:#fff;max-width:100%}
+input[type=number]{width:84px}input[type=date]{width:140px}input.w{width:150px}input.s{width:110px}
+button{padding:6px 12px;border-radius:5px;border:1px solid var(--teal);background:var(--teal);color:#fff;cursor:pointer}
+button.sec{background:#fff;color:var(--teal)}button.dng{background:#fff;color:var(--red);border-color:var(--red)}
+button:hover{filter:brightness(.95)}
+label{display:inline-flex;flex-direction:column;font-size:11px;color:var(--mute);gap:2px;margin-right:8px}
+.row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px 0}
+.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;background:#e5edf3;color:var(--navy)}
+.b-ok{background:#dff3e6;color:var(--grn)}.b-warn{background:#fff0d1;color:#9a6400}.b-bad{background:#fbe0dc;color:var(--red)}
+.b-frz{background:#e0ecfb;color:var(--frz)}.b-chl{background:#d9f1ee;color:var(--chl)}
+.mute{color:var(--mute)}.small{font-size:12px}
+.bar{height:10px;background:#e5edf3;border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--teal)}
+.two{grid-template-columns:repeat(auto-fit,minmax(380px,1fr))}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:6px;color:#fff;display:none;max-width:90vw;z-index:9;box-shadow:0 4px 14px #0004}
+#toast.ok{background:var(--grn)}#toast.err{background:var(--red)}
+.rack{display:inline-block;margin:0 18px 14px 0;vertical-align:top}
+.rack h4{margin:0 0 4px;font-size:12px}
+.rack table{width:auto;border-collapse:separate;border-spacing:3px}
+.rack td{width:54px;height:34px;padding:2px;font-size:10px;text-align:center;border:1px solid var(--line);border-radius:4px;background:#fff;line-height:1.1;overflow:hidden}
+.rack td.o{background:#cfe3f7;border-color:var(--frz)}.rack td.o.c{background:#c9ece7;border-color:var(--chl)}
+.rack td.r{border-style:dashed;background:#fff6dd;border-color:var(--amb)}
+.rack td.x{background:repeating-linear-gradient(45deg,#ddd,#ddd 4px,#eee 4px,#eee 8px);color:#777}
+.rack td.h{outline:2px solid var(--red)}
+.note{background:#eef6fb;border-left:3px solid var(--teal);padding:8px 12px;margin-bottom:12px;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>❄ Cold Store WMS</h1><span class="tag">Prototype · inbound → putaway → FEFO pick → count</span>
+  <button class="sec" data-act="reset">Reset demo data</button>
+</header>
+<nav id="tabs"></nav>
+<main id="view"></main>
+<div id="toast"></div>
+
+<script>
+/*CORE_START*/
+const KEY='coldstore-wms-proto-v1';
+let S;
+const DAY=864e5;
+const z2=n=>String(n).padStart(2,'0');
+const fmt=d=>d.getFullYear()+'-'+z2(d.getMonth()+1)+'-'+z2(d.getDate());
+const today=()=>{const d=new Date();d.setHours(0,0,0,0);return d};
+const plus=n=>{const d=today();d.setDate(d.getDate()+n);return fmt(d)};
+const daysTo=(s,from)=>Math.round((new Date(s+'T00:00:00')-(from?new Date(from+'T00:00:00'):today()))/DAY);
+const ZONES={FRZ:{name:'Frozen',range:'≤ −18 °C',ok:t=>t<=-18},CHL:{name:'Chilled',range:'0 to +6 °C',ok:t=>t>=0&&t<=6}};
+const res=(ok,msg,data)=>({ok,msg,data});
+const sku=c=>S.skus.find(s=>s.code===c);
+const locOf=i=>S.locs.find(l=>l.id===i);
+const palOf=l=>S.pallets.find(p=>p.lpn===l);
+const palAt=l=>S.pallets.find(p=>p.loc===l);
+function nid(prefix){S.seq++;return prefix+String(S.seq)}
+function log(type,text){S.log.unshift({t:new Date().toISOString(),type,text});if(S.log.length>500)S.log.length=500}
+function save(){try{if(typeof localStorage!=='undefined')localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function load(){try{if(typeof localStorage!=='undefined'){const r=localStorage.getItem(KEY);if(r){S=JSON.parse(r);return true}}}catch(e){}return false}
+
+/* ---------- Seed ---------- */
+function newState(){
+  S={seq:1000,skus:[],locs:[],asns:[],pallets:[],tasks:[],orders:[],counts:[],log:[]};
+  S.skus=[
+    {code:'FRZ-1001',desc:'Frozen peas 10 kg',zone:'FRZ',casesPerPallet:60,kgCase:10,cw:false,shelfLife:365,minShelf:90},
+    {code:'FRZ-2002',desc:'Beef trim (catch weight)',zone:'FRZ',casesPerPallet:40,kgCase:20,cw:true,shelfLife:270,minShelf:60},
+    {code:'FRZ-3003',desc:'Ice cream 5 L',zone:'FRZ',casesPerPallet:80,kgCase:6,cw:false,shelfLife:540,minShelf:120},
+    {code:'CHL-4001',desc:'Cheddar block (catch weight)',zone:'CHL',casesPerPallet:36,kgCase:20,cw:true,shelfLife:180,minShelf:45},
+    {code:'CHL-5002',desc:'Yoghurt trays',zone:'CHL',casesPerPallet:100,kgCase:8,cw:false,shelfLife:45,minShelf:14},
+    {code:'CHL-6003',desc:'Butter 10 kg',zone:'CHL',casesPerPallet:48,kgCase:10,cw:false,shelfLife:120,minShelf:30}
+  ];
+  const MH=[0,220,170,150],MW=[0,1100,900,800];
+  for(const [a,zone] of [['A','FRZ'],['B','FRZ'],['C','CHL'],['D','CHL']])
+    for(let bay=1;bay<=8;bay++)for(let lvl=1;lvl<=3;lvl++)
+      S.locs.push({id:`${a}-${z2(bay)}-${lvl}`,zone,aisle:a,bay,lvl,maxH:MH[lvl],maxW:MW[lvl],blocked:false});
+  // pre-stocked pallets via the real receiving + putaway flow
+  const seed=[['FRZ-1001',300,60,150],['FRZ-1001',200,60,150],['FRZ-1001',120,40,150],
+    ['FRZ-2002',180,36,140],['FRZ-2002',90,40,140],['FRZ-3003',400,80,160],['FRZ-3003',180,80,160],
+    ['CHL-4001',120,36,130],['CHL-4001',60,30,130],['CHL-5002',30,100,140],['CHL-5002',20,100,140],
+    ['CHL-6003',90,48,120],['CHL-6003',50,30,120]];
+  const a=createAsn('Seed stock',seed.map(s=>({sku:s[0],expected:1}))).data;
+  seed.forEach((s,i)=>{const k=sku(s[0]);
+    const r=receivePallet(a.id,i,{batch:'SEED-'+(i+1),expiry:plus(s[1]),cases:s[2],height:s[3],temp:k.zone==='FRZ'?-20:3,
+      weight:k.cw?Math.round(s[2]*k.kgCase*1.03+20):''});
+    const t=S.tasks.find(t=>t.lpn===r.data.lpn&&t.status==='OPEN');if(t)confirmPutaway(t.id,'');});
+  a.status='CLOSED';
+  createAsn('Nordic Frozen Foods',[{sku:'FRZ-1001',expected:3},{sku:'FRZ-3003',expected:2}]);
+  createAsn('Dairy Co-op',[{sku:'CHL-5002',expected:2},{sku:'CHL-4001',expected:2}]);
+  createOrder('Retail DC Rotterdam',plus(2),[{sku:'FRZ-1001',qty:90,minShelf:''},{sku:'CHL-5002',qty:120,minShelf:''}]);
+  S.log=[{t:new Date().toISOString(),type:'SYSTEM',text:'Demo data loaded'}];
+}
+
+/* ---------- Master data ---------- */
+function addSku(d){
+  const code=(d.code||'').trim().toUpperCase();
+  if(!code)return res(false,'SKU code required');
+  if(sku(code))return res(false,'SKU already exists');
+  if(!ZONES[d.zone])return res(false,'Invalid zone');
+  const n=['casesPerPallet','kgCase','shelfLife','minShelf'].map(k=>+d[k]);
+  if(n.some(x=>!(x>=0))||!(n[0]>=1)||!(n[1]>0))return res(false,'Check numeric fields');
+  S.skus.push({code,desc:d.desc||code,zone:d.zone,casesPerPallet:n[0],kgCase:n[1],cw:!!d.cw,shelfLife:n[2],minShelf:n[3]});
+  log('MASTER','SKU '+code+' created');return res(true,'SKU '+code+' created');
+}
+function toggleBlock(id,blocked){
+  const l=locOf((id||'').trim().toUpperCase());if(!l)return res(false,'Unknown location');
+  if(blocked&&palAt(l.id))return res(false,l.id+' holds a pallet; move or count it first');
+  l.blocked=blocked;log('MASTER',l.id+(blocked?' blocked':' unblocked'));return res(true,l.id+(blocked?' blocked':' unblocked'));
+}
+
+/* ---------- Inbound ---------- */
+function createAsn(supplier,lines){
+  if(!supplier||!supplier.trim())return res(false,'Supplier required');
+  if(!lines.length)return res(false,'Add at least one line');
+  const a={id:nid('ASN'),supplier:supplier.trim(),created:plus(0),status:'OPEN',lines:lines.map(l=>({sku:l.sku,expected:+l.expected,received:0}))};
+  S.asns.unshift(a);log('ASN',`${a.id} created for ${a.supplier} (${a.lines.length} lines)`);return res(true,a.id+' created',a);
+}
+function closeAsn(id){
+  const a=S.asns.find(x=>x.id===id);if(!a)return res(false,'ASN not found');
+  a.status='CLOSED';const v=a.lines.reduce((s,l)=>s+(l.expected-l.received),0);
+  log('ASN',`${a.id} closed${v?' with '+v+' pallet(s) not received':''}`);return res(true,a.id+' closed');
+}
+function fits(p,l,ex){
+  if(!l)return{ok:false,why:'Unknown location'};
+  if(l.blocked)return{ok:false,why:l.id+' is blocked'};
+  const k=sku(p.sku);
+  if(l.zone!==k.zone)return{ok:false,why:`Temperature zone mismatch: ${k.code} needs ${ZONES[k.zone].name}, ${l.id} is ${ZONES[l.zone].name}`};
+  if(p.height>l.maxH)return{ok:false,why:`Pallet height ${p.height} cm exceeds ${l.id} limit ${l.maxH} cm`};
+  if(p.weight>l.maxW)return{ok:false,why:`Pallet weight ${p.weight} kg exceeds ${l.id} limit ${l.maxW} kg`};
+  const o=palAt(l.id);if(o&&o.lpn!==p.lpn)return{ok:false,why:l.id+' is occupied by '+o.lpn};
+  if(S.tasks.some(t=>t.type==='PUTAWAY'&&t.status==='OPEN'&&t.suggested===l.id&&t.id!==ex&&t.lpn!==p.lpn))return{ok:false,why:l.id+' is reserved for another putaway'};
+  return{ok:true};
+}
+function suggest(p,ex){
+  const aisles=new Set(S.pallets.filter(x=>x.sku===p.sku&&x.loc).map(x=>locOf(x.loc).aisle));
+  let best=null,bs=1e9;
+  for(const l of S.locs){
+    if(!fits(p,l,ex).ok)continue;
+    const sc=(l.maxH-p.height)+(aisles.has(l.aisle)?-60:0)+l.bay*2+l.lvl;
+    if(sc<bs){bs=sc;best=l.id}
+  }
+  return best;
+}
+function receivePallet(asnId,li,d){
+  const a=S.asns.find(x=>x.id===asnId);if(!a||a.status==='CLOSED')return res(false,'ASN is not open');
+  const l=a.lines[li];if(!l)return res(false,'ASN line not found');
+  if(l.received>=l.expected)return res(false,'All expected pallets on this line are already received');
+  const k=sku(l.sku);
+  const cases=+d.cases,height=+d.height;
+  if(!d.batch||!String(d.batch).trim())return res(false,'Batch is required');
+  if(!d.expiry)return res(false,'Expiry date is required');
+  if(!Number.isInteger(cases)||cases<1||cases>k.casesPerPallet)return res(false,`Cases must be a whole number between 1 and ${k.casesPerPallet}`);
+  if(!(height>=20&&height<=250))return res(false,'Pallet height must be 20–250 cm');
+  if(d.temp===''||d.temp==null||isNaN(+d.temp))return res(false,'Product temperature at receipt is required');
+  const rem=daysTo(d.expiry);
+  if(rem<=0)return res(false,'Product is expired – reject at the dock');
+  let weight;
+  if(k.cw){weight=+d.weight;if(!(weight>0))return res(false,'Catch-weight SKU: gross weight (kg) is required')}
+  else weight=d.weight!==''&&d.weight!=null&&+d.weight>0?+d.weight:cases*k.kgCase+20;
+  const reasons=[];
+  if(!ZONES[k.zone].ok(+d.temp))reasons.push(`Temperature ${d.temp} °C outside ${ZONES[k.zone].range}`);
+  if(rem<k.minShelf)reasons.push(`Remaining shelf life ${rem} d below minimum ${k.minShelf} d`);
+  const p={lpn:nid('LPN'),sku:k.code,batch:String(d.batch).trim(),expiry:d.expiry,cases,weight:Math.round(weight*10)/10,height,loc:null,
+    status:reasons.length?'HOLD':'RECEIVED',holdReason:reasons.join('; '),countHold:false,recvAt:new Date().toISOString(),asn:a.id,temp:+d.temp};
+  S.pallets.push(p);l.received++;
+  if(reasons.length){log('RECEIVE',`${p.lpn} ${k.code} received on HOLD: ${p.holdReason}`);return res(true,`${p.lpn} received but placed on HOLD: ${p.holdReason}`,p)}
+  const t={id:nid('PA'),type:'PUTAWAY',lpn:p.lpn,suggested:null,status:'OPEN'};S.tasks.push(t);
+  t.suggested=suggest(p,t.id);
+  log('RECEIVE',`${p.lpn} ${k.code} ${cases} cs received on ${a.id}; putaway ${t.suggested?'suggested '+t.suggested:'has no valid location'}`);
+  return res(true,`${p.lpn} received. Putaway task ${t.id}: ${t.suggested||'no valid location found'}`,p);
+}
+function resuggest(taskId){
+  const t=S.tasks.find(x=>x.id===taskId);if(!t||t.status!=='OPEN')return res(false,'Task not open');
+  t.suggested=null;t.suggested=suggest(palOf(t.lpn),t.id);
+  return t.suggested?res(true,'New suggestion: '+t.suggested):res(false,'No valid location available');
+}
+function confirmPutaway(taskId,locId){
+  const t=S.tasks.find(x=>x.id===taskId);if(!t||t.status!=='OPEN')return res(false,'Task not open');
+  const p=palOf(t.lpn);const id=(locId||t.suggested||'').trim().toUpperCase();
+  if(!id)return res(false,'No location given and none suggested');
+  const f=fits(p,locOf(id),t.id);if(!f.ok)return res(false,'Putaway rejected: '+f.why);
+  p.loc=id;p.status='STORED';t.status='DONE';t.actual=id;
+  log('PUTAWAY',`${p.lpn} → ${id}${id!==t.suggested?' (override of '+(t.suggested||'none')+')':''}`);
+  return res(true,`${p.lpn} stored in ${id}`);
+}
+function releaseHold(lpn,reason){
+  const p=palOf(lpn);if(!p||p.status!=='HOLD')return res(false,'Pallet is not on hold');
+  if(!reason||!reason.trim())return res(false,'A release reason is required');
+  p.status=p.loc?'STORED':'RECEIVED';p.holdReason='';
+  if(!p.loc){const t={id:nid('PA'),type:'PUTAWAY',lpn:p.lpn,suggested:null,status:'OPEN'};S.tasks.push(t);t.suggested=suggest(p,t.id)}
+  log('HOLD',`${p.lpn} released: ${reason.trim()}`);return res(true,p.lpn+' released from hold');
+}
+
+/* ---------- Outbound ---------- */
+const allocOf=lpn=>S.tasks.filter(t=>t.type==='PICK'&&t.status==='OPEN'&&t.lpn===lpn).reduce((s,t)=>s+t.cases,0);
+const lineAlloc=(o,i)=>S.tasks.filter(t=>t.type==='PICK'&&t.status==='OPEN'&&t.order===o.id&&t.line===i).reduce((s,t)=>s+t.cases,0);
+function createOrder(customer,shipDate,lines){
+  if(!customer||!customer.trim())return res(false,'Customer required');
+  if(!shipDate)return res(false,'Ship date required');
+  if(!lines.length)return res(false,'Add at least one line');
+  const o={id:nid('SO'),customer:customer.trim(),shipDate,shipped:null,pickedList:[],
+    lines:lines.map(l=>({sku:l.sku,qty:+l.qty,picked:0,short:0,minShelf:l.minShelf===''||l.minShelf==null?sku(l.sku).minShelf:+l.minShelf}))};
+  S.orders.unshift(o);log('ORDER',`${o.id} created for ${o.customer}`);return res(true,o.id+' created',o);
+}
+function orderStatus(o){
+  if(o.shipped)return'SHIPPED';
+  const open=S.tasks.some(t=>t.type==='PICK'&&t.status==='OPEN'&&t.order===o.id);
+  if(o.lines.every(l=>l.picked>=l.qty))return'PICKED';
+  if(open||o.lines.some(l=>l.picked>0))return'PICKING';
+  return'OPEN';
+}
+function allocate(orderId){
+  const o=S.orders.find(x=>x.id===orderId);if(!o||o.shipped)return res(false,'Order not available');
+  let made=0,short=[];
+  o.lines.forEach((l,i)=>{
+    let rem=l.qty-l.picked-lineAlloc(o,i);l.short=0;if(rem<=0)return;
+    const c=S.pallets.filter(p=>p.sku===l.sku&&p.status==='STORED'&&!p.countHold&&daysTo(p.expiry,o.shipDate)>=l.minShelf&&p.cases-allocOf(p.lpn)>0)
+      .sort((a,b)=>a.expiry.localeCompare(b.expiry)||a.recvAt.localeCompare(b.recvAt)||a.loc.localeCompare(b.loc));
+    for(const p of c){if(rem<=0)break;const take=Math.min(rem,p.cases-allocOf(p.lpn));
+      S.tasks.push({id:nid('PK'),type:'PICK',order:o.id,line:i,lpn:p.lpn,loc:p.loc,sku:l.sku,cases:take,status:'OPEN'});rem-=take;made++}
+    if(rem>0){l.short=rem;short.push(`${l.sku}: ${rem} cs short`)}
+  });
+  log('ALLOCATE',`${o.id}: ${made} pick task(s) by FEFO${short.length?'; shortage '+short.join(', '):''}`);
+  return res(!short.length,short.length?`Allocated with shortage – ${short.join(', ')}`:`${made} pick task(s) created (FEFO)`);
+}
+function createCount(locId,reason){
+  const l=locOf((locId||'').trim().toUpperCase());if(!l)return res(false,'Unknown location');
+  if(S.counts.some(c=>c.loc===l.id&&c.status==='OPEN'))return res(false,'Count already open for '+l.id);
+  const c={id:nid('CC'),loc:l.id,reason:reason||'Manual',status:'OPEN'};S.counts.unshift(c);
+  log('COUNT',`${c.id} created for ${l.id} (${c.reason})`);return res(true,`Count ${c.id} created for ${l.id}`,c);
+}
+function confirmPick(taskId,d){
+  const t=S.tasks.find(x=>x.id===taskId);if(!t||t.type!=='PICK'||t.status!=='OPEN')return res(false,'Pick task not open');
+  const p=palOf(t.lpn);if(!p)return res(false,'Pallet no longer exists – count the location');
+  if((d.lpn||'').trim().toUpperCase()!==t.lpn)return res(false,`Wrong pallet scanned. Expected ${t.lpn}`);
+  const cases=+d.cases;if(!Number.isInteger(cases)||cases<0||cases>t.cases)return res(false,`Picked cases must be 0–${t.cases}`);
+  const k=sku(t.sku),o=S.orders.find(x=>x.id===t.order),l=o.lines[t.line];
+  const short=cases<t.cases;
+  if(short&&!d.reason)return res(false,'Short pick: select a reason');
+  let w=0;
+  if(cases>0){
+    if(k.cw){w=+d.weight;if(!(w>0))return res(false,'Catch-weight SKU: enter picked weight (kg)');if(w>p.weight)return res(false,'Picked weight exceeds pallet weight')}
+    else w=cases*k.kgCase;
+    p.cases-=cases;p.weight=Math.max(0,Math.round((p.weight-w)*10)/10);
+    l.picked+=cases;o.pickedList.push({lpn:p.lpn,sku:p.sku,batch:p.batch,expiry:p.expiry,cases,weight:Math.round(w*10)/10,from:t.loc});
+  }
+  t.status='DONE';t.picked=cases;
+  let extra='';
+  if(short){
+    t.status='SHORT';t.reason=d.reason;p.countHold=true;
+    S.tasks.filter(x=>x.type==='PICK'&&x.status==='OPEN'&&x.lpn===p.lpn&&x.id!==t.id).forEach(x=>{x.status='CANCELLED'});
+    createCount(t.loc,'Short pick '+t.id+' ('+d.reason+')');
+    extra=` Short pick: ${p.lpn} blocked for allocation and a cycle count was created. Re-run allocation to source the rest.`;
+  }
+  if(p.cases<=0){S.pallets=S.pallets.filter(x=>x.lpn!==p.lpn);extra+=` ${t.loc} is now empty.`}
+  log('PICK',`${t.id} ${cases}/${t.cases} cs of ${t.sku} from ${t.loc} for ${o.id}${k.cw&&cases?' ('+w+' kg)':''}${short?' SHORT – '+d.reason:''}`);
+  return res(true,`Picked ${cases} cs.`+extra);
+}
+function shipOrder(id){
+  const o=S.orders.find(x=>x.id===id);if(!o||o.shipped)return res(false,'Order not available');
+  if(S.tasks.some(t=>t.type==='PICK'&&t.status==='OPEN'&&t.order===id))return res(false,'Open pick tasks remain');
+  if(!o.lines.some(l=>l.picked>0))return res(false,'Nothing picked');
+  o.shipped=plus(0);const sh=o.lines.reduce((s,l)=>s+Math.max(0,l.qty-l.picked),0);
+  log('SHIP',`${o.id} shipped${sh?' with '+sh+' cs short':''}`);return res(true,o.id+' shipped'+(sh?` (${sh} cs short-shipped)`:''));
+}
+
+/* ---------- Counting ---------- */
+function submitCount(id,counted,reason){
+  const c=S.counts.find(x=>x.id===id);if(!c||c.status!=='OPEN')return res(false,'Count not open');
+  const n=+counted;if(counted===''||!Number.isInteger(n)||n<0)return res(false,'Enter the counted cases (whole number ≥ 0)');
+  const p=palAt(c.loc);
+  if(!p){
+    if(n>0)return res(false,'System shows an empty location. Receive the pallet through an ASN first, or recount.');
+    c.status='DONE';c.sys=0;c.counted=0;c.variance=0;log('COUNT',`${c.id} ${c.loc} confirmed empty`);return res(true,c.loc+' confirmed empty');
+  }
+  const sys=p.cases,v=n-sys;
+  if(v!==0&&!reason)return res(false,`Variance of ${v>0?'+':''}${v} cs: select a reason`);
+  if(v!==0){
+    p.weight=n>0?Math.round(p.weight*n/sys*10)/10:0;p.cases=n;
+    let a=allocOf(p.lpn);
+    const open=S.tasks.filter(t=>t.type==='PICK'&&t.status==='OPEN'&&t.lpn===p.lpn).reverse();
+    for(const t of open){if(a<=p.cases)break;t.status='CANCELLED';a-=t.cases}
+  }
+  p.countHold=false;
+  c.status='DONE';c.sys=sys;c.counted=n;c.variance=v;c.adjReason=v?reason:'';
+  if(p.cases<=0)S.pallets=S.pallets.filter(x=>x.lpn!==p.lpn);
+  log('COUNT',`${c.id} ${c.loc} ${p.lpn}: system ${sys}, counted ${n}${v?', adjusted '+(v>0?'+':'')+v+' ('+reason+')':', no variance'}`);
+  return res(true,v?`Adjusted ${v>0?'+':''}${v} cs (${reason}).`:'Count matches system.');
+}
+
+/* ---------- Reporting ---------- */
+function stats(){
+  const z={};for(const k of Object.keys(ZONES)){const ls=S.locs.filter(l=>l.zone===k&&!l.blocked);z[k]={total:ls.length,used:ls.filter(l=>palAt(l.id)).length}}
+  return{
+    stored:S.pallets.filter(p=>p.status==='STORED').length,hold:S.pallets.filter(p=>p.status==='HOLD').length,
+    cases:S.pallets.reduce((s,p)=>s+p.cases,0),zones:z,
+    asnOpen:S.asns.filter(a=>a.status==='OPEN').length,
+    putaway:S.tasks.filter(t=>t.type==='PUTAWAY'&&t.status==='OPEN').length,
+    picks:S.tasks.filter(t=>t.type==='PICK'&&t.status==='OPEN').length,
+    ordersOpen:S.orders.filter(o=>orderStatus(o)!=='SHIPPED').length,
+    counts:S.counts.filter(c=>c.status==='OPEN').length,
+    expiring:S.pallets.filter(p=>daysTo(p.expiry)<=30)
+  };
+}
+/*CORE_END*/
+
+/* ================= UI ================= */
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ui={tab:'dash',asn:{supplier:'',lines:[]},ord:{customer:'',shipDate:plus(2),lines:[]},skuFilter:''};
+const TABS=[['dash','Dashboard'],['in','Inbound'],['pa','Putaway'],['stock','Stock'],['out','Outbound'],['cnt','Counting'],['loc','Locations'],['sku','SKUs'],['log','Audit log']];
+const zb=z=>`<span class="badge b-${z.toLowerCase()}">${ZONES[z].name}</span>`;
+const skuOpts=(sel)=>S.skus.map(k=>`<option value="${k.code}" ${k.code===sel?'selected':''}>${k.code} – ${esc(k.desc)}</option>`).join('');
+function expBadge(d,from){const n=daysTo(d,from);const c=n<=0?'b-bad':n<=30?'b-warn':'b-ok';return `<span class="badge ${c}">${d} · ${n} d</span>`}
+function stBadge(s){const c={STORED:'b-ok',RECEIVED:'',HOLD:'b-bad',OPEN:'',PICKING:'b-warn',PICKED:'b-ok',SHIPPED:'b-ok',CLOSED:'b-ok',DONE:'b-ok',SHORT:'b-bad',CANCELLED:'b-warn'}[s]||'';return `<span class="badge ${c}">${s}</span>`}
+
+function renderTabs(){
+  const st=stats();const n={in:st.asnOpen,pa:st.putaway,out:st.picks,cnt:st.counts};
+  $('#tabs').innerHTML=TABS.map(([k,l])=>`<button data-act="tab" data-tab="${k}" class="${ui.tab===k?'on':''}">${l}${n[k]?`<span class="n">${n[k]}</span>`:''}</button>`).join('');
+}
+function vDash(){
+  const st=stats();
+  const zbars=Object.keys(ZONES).map(k=>{const z=st.zones[k];const pc=z.total?Math.round(100*z.used/z.total):0;
+    return `<div style="margin:8px 0">${zb(k)} <span class="small mute">${z.used}/${z.total} locations (${pc}%) · ${ZONES[k].range}</span><div class="bar"><i style="width:${pc}%"></i></div></div>`}).join('');
+  const exp=st.expiring.sort((a,b)=>a.expiry.localeCompare(b.expiry)).map(p=>`<tr><td>${p.lpn}</td><td>${p.sku}</td><td>${p.loc||'–'}</td><td>${p.cases}</td><td>${expBadge(p.expiry)}</td></tr>`).join('');
+  return `<div class="grid kpis" style="margin-bottom:16px">
+   ${[['Pallets stored',st.stored],['Cases on hand',st.cases],['On hold',st.hold],['Open ASNs',st.asnOpen],['Putaway tasks',st.putaway],['Pick tasks',st.picks],['Open orders',st.ordersOpen],['Open counts',st.counts]].map(([l,v])=>`<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join('')}</div>
+   <div class="grid two"><div class="card"><h2>Location utilisation</h2>${zbars}</div>
+   <div class="card"><h2>Expiring within 30 days</h2>${exp?`<div class="scroll"><table><tr><th>LPN</th><th>SKU</th><th>Location</th><th>Cases</th><th>Expiry</th></tr>${exp}</table></div>`:'<span class="mute">Nothing expiring soon.</span>'}</div></div>
+   <div class="card"><h2>Try this flow</h2><ol class="small" style="margin:0;padding-left:18px"><li><b>Inbound</b>: receive a pallet on an open ASN (try a warm temperature or a short shelf life to see a quality hold).</li><li><b>Putaway</b>: accept the system suggestion or override it (try a wrong zone or a too-tall pallet).</li><li><b>Outbound</b>: allocate the seeded order (FEFO with minimum shelf life), then confirm picks. Try a short pick.</li><li><b>Counting</b>: the short pick created a blind count; submit a count to adjust stock.</li></ol></div>`;
+}
+function vIn(){
+  const d=ui.asn;
+  const lines=d.lines.map((l,i)=>`<tr><td>${l.sku}</td><td>${l.expected}</td><td><button type="button" class="dng" data-act="asn-del" data-i="${i}">✕</button></td></tr>`).join('');
+  const form=`<div class="card"><h2>Create ASN</h2><form data-form="asn"><div class="row"><label>Supplier<input class="w" name="supplier" value="${esc(d.supplier)}"></label>
+   <label>SKU<select name="sku">${skuOpts()}</select></label><label>Pallets<input type="number" name="expected" min="1" value="1"></label>
+   <button class="sec" data-op="add" type="submit" style="margin-bottom:0">+ Add line</button></div>
+   ${lines?`<table style="margin:8px 0"><tr><th>SKU</th><th>Pallets</th><th></th></tr>${lines}</table>`:''}
+   <button type="submit" data-op="create" style="margin-top:8px">Create ASN</button></form></div>`;
+  const list=S.asns.filter(a=>a.id!==undefined).map(a=>{
+    const open=a.status==='OPEN';
+    const ls=a.lines.map((l,i)=>{const k=sku(l.sku);const done=l.received>=l.expected;
+      const f=open&&!done?`<form data-form="receive" data-asn="${a.id}" data-line="${i}"><div class="row">
+        <label>Batch<input class="s" name="batch" value="${k.code.slice(-4)}-${plus(0).replace(/-/g,'').slice(2)}"></label>
+        <label>Expiry<input type="date" name="expiry" value="${plus(Math.max(1,k.shelfLife-20))}"></label>
+        <label>Cases (max ${k.casesPerPallet})<input type="number" name="cases" value="${k.casesPerPallet}"></label>
+        <label>Gross kg ${k.cw?'(catch wt, required)':'(optional)'}<input type="number" step="0.1" name="weight" value="${k.cw?Math.round(k.casesPerPallet*k.kgCase*1.02+20):''}" placeholder="auto"></label>
+        <label>Height cm<input type="number" name="height" value="150"></label>
+        <label>Temp °C<input type="number" step="0.1" name="temp" value="${k.zone==='FRZ'?-20:3}"></label>
+        <button type="submit">Receive pallet</button></div></form>`:'';
+      return `<tr><td>${l.sku}<div class="small mute">${esc(k.desc)} ${zb(k.zone)}</div></td><td>${l.received}/${l.expected}</td><td>${f||(done?'<span class="mute">Complete</span>':'')}</td></tr>`}).join('');
+    return `<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">${a.id} · ${esc(a.supplier)} ${stBadge(a.status)}</h2>${open?`<button class="sec" data-act="closeasn" data-id="${a.id}">Close ASN</button>`:''}</div>
+      <div class="scroll"><table><tr><th>SKU</th><th>Received</th><th>${open?'Receive':''}</th></tr>${ls}</table></div></div>`}).join('');
+  return `<div class="note">Receiving validates batch, expiry, case count, pallet height and product temperature. Pallets that are too warm or short on shelf life go on <b>HOLD</b> instead of to putaway. Fields are pre-filled for quick demos.</div>${form}${list}`;
+}
+function vPa(){
+  const ts=S.tasks.filter(t=>t.type==='PUTAWAY'&&t.status==='OPEN');
+  const rows=ts.map(t=>{const p=palOf(t.lpn),k=sku(p.sku);
+    return `<tr><td>${t.id}</td><td>${p.lpn}</td><td>${p.sku} ${zb(k.zone)}</td><td>${p.batch}</td><td>${p.height} cm / ${p.weight} kg</td><td><b>${t.suggested||'<span class="mute">none</span>'}</b></td>
+    <td><form data-form="putaway" data-id="${t.id}" class="row"><label>Scan location<input class="s" name="loc" value="${t.suggested||''}"></label><button type="submit">Confirm</button></form></td>
+    <td><button class="sec" data-act="resuggest" data-id="${t.id}">Re-suggest</button></td></tr>`}).join('');
+  const done=S.tasks.filter(t=>t.type==='PUTAWAY'&&t.status==='DONE').slice(-8).reverse().map(t=>`<tr><td>${t.id}</td><td>${t.lpn}</td><td>${t.suggested||'–'}</td><td>${t.actual}</td><td>${t.actual!==t.suggested?'<span class="badge b-warn">override</span>':''}</td></tr>`).join('');
+  return `<div class="note"><b>Suggestion rules:</b> same temperature zone, pallet height and weight within the location limits, location free and not reserved. Preference: an aisle already holding the same SKU, the tightest height fit (keeps tall slots free), then lowest bay and level. Overrides are validated with the same checks.</div>
+  <div class="card"><h2>Open putaway tasks</h2>${rows?`<div class="scroll"><table><tr><th>Task</th><th>LPN</th><th>SKU</th><th>Batch</th><th>H / W</th><th>Suggested</th><th>Confirm</th><th></th></tr>${rows}</table></div>`:'<span class="mute">No open putaway tasks. Receive a pallet on the Inbound tab.</span>'}</div>
+  <div class="card"><h2>Recently completed</h2>${done?`<table><tr><th>Task</th><th>LPN</th><th>Suggested</th><th>Actual</th><th></th></tr>${done}</table>`:'<span class="mute">None yet.</span>'}</div>`;
+}
+function vStock(){
+  const f=ui.skuFilter;
+  const sum=S.skus.map(k=>{const ps=S.pallets.filter(p=>p.sku===k.code);const st=ps.filter(p=>p.status==='STORED');
+    const first=st.map(p=>p.expiry).sort()[0];
+    return `<tr><td>${k.code}<div class="small mute">${esc(k.desc)}</div></td><td>${zb(k.zone)}</td><td>${ps.length}</td><td>${ps.reduce((s,p)=>s+p.cases,0)}</td><td>${ps.reduce((s,p)=>s+allocOf(p.lpn),0)}</td><td>${Math.round(ps.reduce((s,p)=>s+p.weight,0))}</td><td>${first?expBadge(first):'–'}</td></tr>`}).join('');
+  const ps=S.pallets.filter(p=>!f||p.sku===f).sort((a,b)=>a.sku.localeCompare(b.sku)||a.expiry.localeCompare(b.expiry));
+  const rows=ps.map(p=>`<tr><td>${p.lpn}</td><td>${p.sku}</td><td>${esc(p.batch)}</td><td>${expBadge(p.expiry)}</td><td>${p.loc||'<span class="mute">dock</span>'}</td><td>${p.cases}</td><td>${allocOf(p.lpn)||''}</td><td>${p.weight}</td>
+    <td>${stBadge(p.status)}${p.countHold?' <span class="badge b-warn">count hold</span>':''}${p.holdReason?`<div class="small mute">${esc(p.holdReason)}</div>`:''}</td>
+    <td>${p.status==='HOLD'?`<button class="sec" data-act="release" data-lpn="${p.lpn}">Release</button> `:''}${p.loc?`<button class="sec" data-act="newcount" data-loc="${p.loc}">Count</button>`:''}</td></tr>`).join('');
+  return `<div class="card"><h2>Stock by SKU</h2><div class="scroll"><table><tr><th>SKU</th><th>Zone</th><th>Pallets</th><th>Cases</th><th>Allocated</th><th>Kg</th><th>Earliest expiry (stored)</th></tr>${sum}</table></div></div>
+  <div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Pallets</h2><label>SKU filter<select data-change="skufilter"><option value="">All</option>${skuOpts(f)}</select></label></div>
+  <div class="scroll"><table><tr><th>LPN</th><th>SKU</th><th>Batch</th><th>Expiry (days left)</th><th>Location</th><th>Cases</th><th>Alloc.</th><th>Kg</th><th>Status</th><th></th></tr>${rows||'<tr><td colspan="10" class="mute">No pallets.</td></tr>'}</table></div></div>`;
+}
+function vOut(){
+  const d=ui.ord;
+  const dl=d.lines.map((l,i)=>`<tr><td>${l.sku}</td><td>${l.qty}</td><td>${l.minShelf===''?'default':l.minShelf+' d'}</td><td><button type="button" class="dng" data-act="ord-del" data-i="${i}">✕</button></td></tr>`).join('');
+  const form=`<div class="card"><h2>Create outbound order</h2><form data-form="order"><div class="row">
+   <label>Customer<input class="w" name="customer" value="${esc(d.customer)}"></label><label>Ship date<input type="date" name="shipDate" value="${d.shipDate}"></label>
+   <label>SKU<select name="sku">${skuOpts()}</select></label><label>Cases<input type="number" name="qty" min="1" value="20"></label>
+   <label>Min shelf life at ship (days)<input type="number" name="minShelf" placeholder="SKU default"></label>
+   <button class="sec" data-op="add" type="submit">+ Add line</button></div>
+   ${dl?`<table style="margin:8px 0"><tr><th>SKU</th><th>Cases</th><th>Min shelf</th><th></th></tr>${dl}</table>`:''}
+   <button type="submit" data-op="create" style="margin-top:8px">Create order</button></form></div>`;
+  const orders=S.orders.map(o=>{const st=orderStatus(o);
+    const ls=o.lines.map((l,i)=>`<tr><td>${l.sku}</td><td>${l.qty}</td><td>${lineAlloc(o,i)}</td><td>${l.picked}</td><td>${l.short?`<span class="badge b-bad">${l.short} short</span>`:''}</td><td>${l.minShelf} d</td></tr>`).join('');
+    return `<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">${o.id} · ${esc(o.customer)} ${stBadge(st)} <span class="small mute">ship ${o.shipDate}</span></h2>
+      <div>${st!=='SHIPPED'?`<button data-act="allocate" data-id="${o.id}">Allocate (FEFO)</button> <button class="sec" data-act="ship" data-id="${o.id}">Ship</button>`:''}</div></div>
+      <table style="margin-top:8px"><tr><th>SKU</th><th>Ordered</th><th>Allocated (open)</th><th>Picked</th><th>Shortage</th><th>Min shelf</th></tr>${ls}</table></div>`}).join('');
+  const picks=S.tasks.filter(t=>t.type==='PICK'&&t.status==='OPEN').sort((a,b)=>a.loc.localeCompare(b.loc)).map(t=>{const p=palOf(t.lpn),k=sku(t.sku);
+    return `<tr><td>${t.id}</td><td>${t.order}</td><td><b>${t.loc}</b></td><td>${t.sku}</td><td>${t.lpn}<div class="small mute">${p?esc(p.batch)+' · '+expBadge(p.expiry):''}</div></td><td>${t.cases}</td>
+    <td><form data-form="pick" data-id="${t.id}" class="row"><label>Scan LPN<input class="s" name="lpn" value="${t.lpn}"></label><label>Cases<input type="number" name="cases" value="${t.cases}"></label>
+    ${k.cw?`<label>Weight kg<input type="number" step="0.1" name="weight" value="${p?Math.round(p.weight*t.cases/p.cases*10)/10:''}"></label>`:''}
+    <label>Short reason<select name="reason"><option value="">–</option><option>Damaged</option><option>Not found</option><option>Quality</option><option>Other</option></select></label><button type="submit">Confirm</button></form></td></tr>`}).join('');
+  return `<div class="note"><b>FEFO allocation:</b> earliest expiry first (then oldest receipt), only pallets that still have the required minimum shelf life on the ship date, excluding holds and pallets blocked by a count. Picks are sorted by location for a simple walk path.</div>${form}${orders}
+  <div class="card"><h2>Open pick tasks</h2>${picks?`<div class="scroll"><table><tr><th>Task</th><th>Order</th><th>Location</th><th>SKU</th><th>Pallet</th><th>Cases</th><th>Confirm</th></tr>${picks}</table></div>`:'<span class="mute">No open picks. Allocate an order first.</span>'}</div>`;
+}
+function vCnt(){
+  const open=S.counts.filter(c=>c.status==='OPEN').map(c=>`<tr><td>${c.id}</td><td><b>${c.loc}</b></td><td>${esc(c.reason)}</td>
+    <td><form data-form="count" data-id="${c.id}" class="row"><label>Counted cases (blind)<input type="number" name="counted" min="0"></label>
+    <label>Variance reason<select name="reason"><option value="">–</option><option>Miscount previous</option><option>Damage / write-off</option><option>Picking error</option><option>Receiving error</option><option>Unknown</option></select></label><button type="submit">Submit count</button></form></td></tr>`).join('');
+  const done=S.counts.filter(c=>c.status==='DONE').slice(0,10).map(c=>`<tr><td>${c.id}</td><td>${c.loc}</td><td>${c.sys}</td><td>${c.counted}</td><td>${c.variance?`<span class="badge b-warn">${c.variance>0?'+':''}${c.variance}</span> ${esc(c.adjReason)}`:'<span class="badge b-ok">0</span>'}</td></tr>`).join('');
+  return `<div class="note">Counts are <b>blind</b>: the system quantity is not shown. A variance needs a reason; the adjustment is logged and any allocation above the new quantity is cancelled.</div>
+  <div class="card"><h2>Create count</h2><form data-form="newcount" class="row"><label>Location<input class="s" name="loc" placeholder="e.g. A-01-1"></label><label>Reason<input class="w" name="reason" placeholder="Manual"></label><button type="submit">Create</button></form></div>
+  <div class="card"><h2>Open counts</h2>${open?`<div class="scroll"><table><tr><th>Task</th><th>Location</th><th>Reason</th><th>Count</th></tr>${open}</table></div>`:'<span class="mute">No open counts.</span>'}</div>
+  <div class="card"><h2>Completed</h2>${done?`<table><tr><th>Task</th><th>Location</th><th>System</th><th>Counted</th><th>Variance</th></tr>${done}</table>`:'<span class="mute">None yet.</span>'}</div>`;
+}
+function vLoc(){
+  const racks=['A','B','C','D'].map(a=>{
+    const zone=S.locs.find(l=>l.aisle===a).zone;
+    let h=`<div class="rack"><h4>Aisle ${a} ${zb(zone)}</h4><table>`;
+    for(let lvl=3;lvl>=1;lvl--){h+='<tr>';
+      for(let bay=1;bay<=8;bay++){const l=S.locs.find(x=>x.aisle===a&&x.bay===bay&&x.lvl===lvl);const p=palAt(l.id);
+        const res_=S.tasks.some(t=>t.type==='PUTAWAY'&&t.status==='OPEN'&&t.suggested===l.id);
+        const cls=l.blocked?'x':p?'o '+(zone==='CHL'?'c':'')+(p.status==='HOLD'?' h':''):res_?'r':'';
+        h+=`<td class="${cls}" title="${l.id} · max ${l.maxH} cm / ${l.maxW} kg${p?' · '+p.lpn+' '+p.sku+' '+p.cases+' cs':''}${l.blocked?' · BLOCKED':''}">${l.id.slice(2)}<br>${p?p.sku.slice(-4):l.blocked?'blocked':res_?'reserved':''}</td>`}
+      h+='</tr>'}
+    return h+'</table></div>'}).join('');
+  return `<div class="card"><h2>Rack map</h2><div class="small mute" style="margin-bottom:8px">Level 3 on top. Hover a cell for details. Limits: L1 220 cm / 1100 kg, L2 170 cm / 900 kg, L3 150 cm / 800 kg.</div>${racks}</div>
+  <div class="card"><h2>Block / unblock a location</h2><form data-form="block" class="row"><label>Location<input class="s" name="loc" placeholder="e.g. B-03-2"></label><button type="submit" data-op="block">Block</button> <button class="sec" type="submit" data-op="unblock" style="margin-left:6px">Unblock</button></form></div>`;
+}
+function vSku(){
+  const rows=S.skus.map(k=>`<tr><td>${k.code}</td><td>${esc(k.desc)}</td><td>${zb(k.zone)}</td><td>${k.casesPerPallet}</td><td>${k.kgCase}</td><td>${k.cw?'Yes':'No'}</td><td>${k.shelfLife}</td><td>${k.minShelf}</td></tr>`).join('');
+  return `<div class="card"><h2>SKU master</h2><div class="scroll"><table><tr><th>Code</th><th>Description</th><th>Zone</th><th>Cases / pallet</th><th>Nominal kg / case</th><th>Catch weight</th><th>Shelf life (d)</th><th>Min receipt/ship shelf (d)</th></tr>${rows}</table></div></div>
+  <div class="card"><h2>Add SKU</h2><form data-form="sku"><div class="row"><label>Code<input class="s" name="code"></label><label>Description<input class="w" name="desc"></label>
+  <label>Zone<select name="zone"><option value="FRZ">Frozen</option><option value="CHL">Chilled</option></select></label>
+  <label>Cases/pallet<input type="number" name="casesPerPallet" value="48"></label><label>Kg/case<input type="number" step="0.1" name="kgCase" value="10"></label>
+  <label>Shelf life d<input type="number" name="shelfLife" value="180"></label><label>Min shelf d<input type="number" name="minShelf" value="30"></label>
+  <label>Catch weight<input type="checkbox" name="cw" style="width:20px;height:20px"></label><button type="submit">Add</button></div></form></div>`;
+}
+function vLog(){
+  return `<div class="card"><h2>Audit log</h2><div class="scroll"><table><tr><th>Time</th><th>Type</th><th>Event</th></tr>${S.log.map(l=>`<tr><td class="small mute">${new Date(l.t).toLocaleString()}</td><td><span class="badge">${l.type}</span></td><td>${esc(l.text)}</td></tr>`).join('')}</table></div></div>`;
+}
+function render(){
+  renderTabs();
+  $('#view').innerHTML={dash:vDash,in:vIn,pa:vPa,stock:vStock,out:vOut,cnt:vCnt,loc:vLoc,sku:vSku,log:vLog}[ui.tab]();
+}
+let tt;
+function toast(r){const t=$('#toast');t.textContent=r.msg;t.className=r.ok?'ok':'err';t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',r.ok?3500:6000)}
+function done(r){if(r)toast(r);save();render()}
+const fd=f=>{const o={};new FormData(f).forEach((v,k)=>o[k]=v);return o};
+
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;
+  if(a==='tab'){ui.tab=b.dataset.tab;render();return}
+  if(a==='reset'){if(confirm('Reset all data to the demo set?')){newState();ui.asn.lines=[];ui.ord.lines=[];done({ok:true,msg:'Demo data restored'})}return}
+  if(a==='asn-del'){ui.asn.lines.splice(+b.dataset.i,1);render();return}
+  if(a==='ord-del'){ui.ord.lines.splice(+b.dataset.i,1);render();return}
+  if(a==='resuggest')return done(resuggest(b.dataset.id));
+  if(a==='allocate')return done(allocate(b.dataset.id));
+  if(a==='ship')return done(shipOrder(b.dataset.id));
+  if(a==='closeasn')return done(closeAsn(b.dataset.id));
+  if(a==='newcount')return done(createCount(b.dataset.loc,'Manual from stock'));
+  if(a==='release'){const r=prompt('Reason for releasing '+b.dataset.lpn+' from hold (e.g. QA approved):');if(r===null)return;return done(releaseHold(b.dataset.lpn,r))}
+});
+document.addEventListener('change',e=>{if(e.target.dataset.change==='skufilter'){ui.skuFilter=e.target.value;render()}});
+document.addEventListener('submit',e=>{
+  e.preventDefault();const f=e.target,k=f.dataset.form,d=fd(f),op=e.submitter&&e.submitter.dataset.op;
+  if(k==='asn'){ui.asn.supplier=d.supplier;
+    if(op==='add'){if(!(+d.expected>=1))return toast({ok:false,msg:'Pallets must be at least 1'});ui.asn.lines.push({sku:d.sku,expected:+d.expected});return render()}
+    const r=createAsn(d.supplier,ui.asn.lines);if(r.ok){ui.asn={supplier:'',lines:[]}}return done(r)}
+  if(k==='order'){ui.ord.customer=d.customer;ui.ord.shipDate=d.shipDate;
+    if(op==='add'){if(!(+d.qty>=1))return toast({ok:false,msg:'Cases must be at least 1'});ui.ord.lines.push({sku:d.sku,qty:+d.qty,minShelf:d.minShelf});return render()}
+    const r=createOrder(d.customer,d.shipDate,ui.ord.lines);if(r.ok){ui.ord={customer:'',shipDate:plus(2),lines:[]}}return done(r)}
+  if(k==='receive')return done(receivePallet(f.dataset.asn,+f.dataset.line,d));
+  if(k==='putaway')return done(confirmPutaway(f.dataset.id,d.loc));
+  if(k==='pick')return done(confirmPick(f.dataset.id,d));
+  if(k==='count')return done(submitCount(f.dataset.id,d.counted,d.reason));
+  if(k==='newcount')return done(createCount(d.loc,d.reason));
+  if(k==='block')return done(toggleBlock(d.loc,op==='block'));
+  if(k==='sku'){d.cw=f.querySelector('[name=cw]').checked;return done(addSku(d))}
+});
+if(!load())newState();
+save();render();
+</script>
+</body>
+</html>
